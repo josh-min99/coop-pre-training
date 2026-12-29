@@ -1,0 +1,314 @@
+openapi: 3.0.3
+info:
+  title: Chat Consultation Backend API
+  version: 0.1.0
+  description: |
+    KAIST SoC Co-op 사전교육(채널톡 백엔드 개발 및 서비스 운영) 채팅 상담 서비스 API 명세서.
+
+    1주차 설계 결정 사항:
+    - 고객사(테넌트) 식별: `/api/v1/*` 요청은 `X-Company-ID` 헤더(양의 정수)를 필수로 전달한다.
+    - 첫 메시지(`initial_message`): 상담 접수 시 선택 필드로 허용한다. 생략하거나 `null`을 보낼 수 있으며, 값을 전달하면 공백 전용 문자열은 허용하지 않는다(최대 2000자).
+    - 타 고객사 접근 격리: 다른 고객사 소유의 상담 ID로 조회하면 리소스 존재 여부를 숨기기 위해 `404 Not Found`를 반환한다.
+    - 상담 상태 수명주기: `WAITING` -> `IN_PROGRESS` -> `CLOSED`.
+servers:
+  - url: http://localhost:8080
+    description: Local development server
+tags:
+  - name: System
+    description: 서버 상태 확인
+  - name: Consultations
+    description: 상담 접수 및 조회
+paths:
+  /health:
+    get:
+      tags:
+        - System
+      summary: 서버 생존 확인
+      operationId: getHealth
+      responses:
+        "200":
+          description: 서버가 정상 동작 중
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+              example:
+                status: ok
+  /api/v1/consultations:
+    post:
+      tags:
+        - Consultations
+      summary: 상담 접수
+      description: 고객사의 신규 상담을 접수하고 `WAITING` 상태로 생성한다.
+      operationId: createConsultation
+      parameters:
+        - $ref: "#/components/parameters/CompanyIDHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateConsultationRequest"
+            examples:
+              withInitialMessage:
+                summary: 첫 메시지 포함 접수
+                value:
+                  customer_id: cust-1001
+                  initial_message: 결제 영수증을 다시 발급받고 싶습니다.
+              withoutInitialMessage:
+                summary: 첫 메시지 없이 접수
+                value:
+                  customer_id: cust-1002
+      responses:
+        "201":
+          description: 상담 접수 완료
+          headers:
+            Location:
+              description: 생성된 상담 리소스 경로
+              schema:
+                type: string
+              example: /api/v1/consultations/1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Consultation"
+              examples:
+                createdWithMessage:
+                  summary: 첫 메시지 포함 생성 응답
+                  value:
+                    id: 1
+                    company_id: 1
+                    customer_id: cust-1001
+                    agent_id: null
+                    status: WAITING
+                    initial_message: 결제 영수증을 다시 발급받고 싶습니다.
+                    created_at: "2026-12-25T01:00:00Z"
+                createdWithoutMessage:
+                  summary: 첫 메시지 없이 생성 응답
+                  value:
+                    id: 2
+                    company_id: 1
+                    customer_id: cust-1002
+                    agent_id: null
+                    status: WAITING
+                    created_at: "2026-12-25T01:01:00Z"
+        "400":
+          description: 잘못된 헤더, JSON 형식 오류 또는 유효성 검증 실패
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                missingCompanyID:
+                  summary: X-Company-ID 헤더 누락
+                  value:
+                    error:
+                      code: MISSING_COMPANY_ID
+                      message: X-Company-ID header is required
+                invalidCompanyID:
+                  summary: X-Company-ID 형식 오류
+                  value:
+                    error:
+                      code: INVALID_COMPANY_ID
+                      message: X-Company-ID must be a positive integer
+                missingCustomerID:
+                  summary: customer_id 누락
+                  value:
+                    error:
+                      code: INVALID_REQUEST
+                      message: customer_id is required
+                blankInitialMessage:
+                  summary: initial_message 공백 전용
+                  value:
+                    error:
+                      code: INVALID_REQUEST
+                      message: initial_message cannot be blank
+                invalidJSON:
+                  summary: 잘못된 JSON 본문
+                  value:
+                    error:
+                      code: INVALID_JSON
+                      message: request body must be valid JSON
+        "500":
+          description: 서버 내부 오류
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error:
+                  code: INTERNAL_ERROR
+                  message: failed to create consultation
+  /api/v1/consultations/{id}:
+    get:
+      tags:
+        - Consultations
+      summary: 상담 단건 조회
+      description: |
+        지정한 ID의 상담 정보를 조회한다.
+        다른 고객사의 상담 ID로 요청하면 존재 여부를 숨기기 위해 `404 Not Found`를 반환한다.
+      operationId: getConsultationById
+      parameters:
+        - $ref: "#/components/parameters/CompanyIDHeader"
+        - name: id
+          in: path
+          required: true
+          description: 상담 ID (양의 정수)
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+          example: 1
+      responses:
+        "200":
+          description: 상담 조회 성공
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Consultation"
+              example:
+                id: 1
+                company_id: 1
+                customer_id: cust-1001
+                agent_id: null
+                status: WAITING
+                initial_message: 결제 영수증을 다시 발급받고 싶습니다.
+                created_at: "2026-12-25T01:00:00Z"
+        "400":
+          description: 잘못된 헤더 또는 상담 ID 형식 오류
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                missingCompanyID:
+                  summary: X-Company-ID 헤더 누락
+                  value:
+                    error:
+                      code: MISSING_COMPANY_ID
+                      message: X-Company-ID header is required
+                invalidConsultationID:
+                  summary: 잘못된 상담 ID
+                  value:
+                    error:
+                      code: INVALID_CONSULTATION_ID
+                      message: consultation id must be a positive integer
+        "404":
+          description: 상담이 존재하지 않거나 다른 고객사의 상담임 (존재 여부 숨김)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error:
+                  code: CONSULTATION_NOT_FOUND
+                  message: consultation not found
+        "500":
+          description: 서버 내부 오류
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error:
+                  code: INTERNAL_ERROR
+                  message: failed to retrieve consultation
+components:
+  parameters:
+    CompanyIDHeader:
+      name: X-Company-ID
+      in: header
+      required: true
+      description: 호출자 고객사(테넌트) ID (양의 정수)
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+      example: 1
+  schemas:
+    HealthResponse:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          example: ok
+    ConsultationStatus:
+      type: string
+      enum:
+        - WAITING
+        - IN_PROGRESS
+        - CLOSED
+    CreateConsultationRequest:
+      type: object
+      required:
+        - customer_id
+      properties:
+        customer_id:
+          type: string
+          maxLength: 100
+          description: 고객 식별자 (공백 제외 1~100자)
+          example: cust-1001
+        initial_message:
+          type: string
+          nullable: true
+          maxLength: 2000
+          description: 상담 접수 시 선택적으로 포함하는 첫 메시지 (지정 시 공백 전용 불가, 최대 2000자)
+          example: 결제 영수증을 다시 발급받고 싶습니다.
+    Consultation:
+      type: object
+      required:
+        - id
+        - company_id
+        - customer_id
+        - agent_id
+        - status
+        - created_at
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 1
+        company_id:
+          type: integer
+          format: int64
+          example: 1
+        customer_id:
+          type: string
+          example: cust-1001
+        agent_id:
+          type: integer
+          format: int64
+          nullable: true
+          description: 배정된 상담사 ID (미배정 시 null)
+          example: null
+        status:
+          $ref: "#/components/schemas/ConsultationStatus"
+        initial_message:
+          type: string
+          description: 접수 시 전달된 첫 메시지 (생략된 경우 응답에서 제외)
+          example: 결제 영수증을 다시 발급받고 싶습니다.
+        created_at:
+          type: string
+          format: date-time
+          example: "2026-12-25T01:00:00Z"
+    ErrorBody:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          example: INVALID_REQUEST
+        message:
+          type: string
+          example: customer_id is required
+    ErrorResponse:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorBody"
