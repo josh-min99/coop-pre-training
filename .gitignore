@@ -1,0 +1,19 @@
+# Go build and test outputs
+/bin/
+*.exe
+*.test
+*.out
+coverage.html
+
+# Environment variables
+.env
+.env.local
+
+# IDE and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Runtime CSV export outputs
+/exports/
